@@ -106,3 +106,11 @@ def test_numeric_microphone_name_falls_back_to_name_search_on_macos(monkeypatch)
     sonicrunway.microphone_for(config)
 
     assert calls == [("62", False)]
+
+
+def test_audio_sampler_averages_pending_chunks_and_reuses_latest():
+    sampler = sonicrunway.AudioSampler(object(), 48000, 1024)
+    sampler._pending.extend([0.2, 0.4])
+
+    assert sampler.read_amplitude() == pytest.approx(0.3)
+    assert sampler.read_amplitude() == pytest.approx(0.3)

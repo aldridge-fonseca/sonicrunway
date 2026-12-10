@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import threading
 import time
 from dataclasses import dataclass
 
@@ -75,7 +76,7 @@ def parse_args(argv: list[str] | None = None) -> Config:
     parser.add_argument("--wled-ip", default=os.getenv("WLED_IP", ""), help="WLED controller IP or host (or set WLED_IP)")
     parser.add_argument("--total-leds", type=int, default=int(os.getenv("TOTAL_LEDS", "300")))
     parser.add_argument("--color", type=parse_color, default=parse_color(os.getenv("LED_COLOR", "255,0,255")), help="R,G,B")
-    parser.add_argument("--chunk", type=int, default=int(os.getenv("AUDIO_CHUNK", "24")), help="audio backend block size in frames")
+    parser.add_argument("--chunk", type=int, default=int(os.getenv("AUDIO_CHUNK", "1024")), help="audio backend block size in frames")
     parser.add_argument("--sample-rate", type=int, default=int(os.getenv("AUDIO_SAMPLE_RATE", "48000")))
     parser.add_argument("--decay-rate", type=float, default=float(os.getenv("DECAY_RATE", "0.9")))
     parser.add_argument("--threshold", type=float, default=float(os.getenv("AUDIO_THRESHOLD", "0.0")), help="float amplitude threshold, 0..1")
@@ -148,32 +149,73 @@ def microphone_for(config: Config):
     return sc.default_microphone()
 
 
+class AudioSampler:
+    def __init__(self, microphone, sample_rate: int, blocksize: int):
+        self._microphone = microphone
+        self._sample_rate = sample_rate
+        self._blocksize = blocksize
+        self._pending: list[float] = []
+        self._last_amplitude = 0.0
+        self._error: Exception | None = None
+        self._lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._thread = threading.Thread(target=self._capture, daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def close(self) -> None:
+        self._stop_event.set()
+
+    def read_amplitude(self) -> float:
+        with self._lock:
+            if self._error is not None:
+                raise RuntimeError("audio capture failed") from self._error
+            if self._pending:
+                self._last_amplitude = sum(self._pending) / len(self._pending)
+                self._pending.clear()
+            return self._last_amplitude
+
+    def _capture(self) -> None:
+        try:
+            with self._microphone.recorder(samplerate=self._sample_rate, blocksize=self._blocksize) as recorder:
+                while not self._stop_event.is_set():
+                    data = recorder.record(None)
+                    amplitude = float(np.abs(data).mean()) if data.size else 0.0
+                    with self._lock:
+                        self._pending.append(amplitude)
+        except Exception as exc:
+            with self._lock:
+                self._error = exc
+
+
 def run(config: Config) -> None:
-    mic = microphone_for(config)
+    sampler = AudioSampler(microphone_for(config), config.sample_rate, config.chunk)
+    sampler.start()
     current_brightness = 0
 
-    with mic.recorder(samplerate=config.sample_rate, blocksize=config.chunk) as recorder:
-        try:
-            while True:
-                data = recorder.record(None)
-                amplitude = float(np.abs(data).mean()) if data.size else 0.0
-                target_brightness = brightness_for_amplitude(
-                    amplitude,
-                    config.threshold,
-                    config.min_brightness,
-                    config.max_brightness,
-                )
-                current_brightness = apply_decay(
-                    current_brightness,
-                    target_brightness,
-                    config.decay_rate,
-                )
-                set_led_brightness(config, current_brightness)
-                if config.debug:
-                    print(f"Amplitude: {amplitude:.4f}, Brightness: {current_brightness}")
-                time.sleep(config.delay)
-        except KeyboardInterrupt:
-            print("\nExiting...")
+    try:
+        while True:
+            amplitude = sampler.read_amplitude()
+            target_brightness = brightness_for_amplitude(
+                amplitude,
+                config.threshold,
+                config.min_brightness,
+                config.max_brightness,
+            )
+            current_brightness = apply_decay(
+                current_brightness,
+                target_brightness,
+                config.decay_rate,
+            )
+            set_led_brightness(config, current_brightness)
+            if config.debug:
+                print(f"Amplitude: {amplitude:.4f}, Brightness: {current_brightness}")
+            time.sleep(config.delay)
+    except KeyboardInterrupt:
+        print("\nExiting...")
+    finally:
+        sampler.close()
 
 
 def main(argv: list[str] | None = None) -> int:
