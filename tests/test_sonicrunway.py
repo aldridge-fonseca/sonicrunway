@@ -77,7 +77,22 @@ def test_zero_brightness_turns_wled_off(monkeypatch):
     assert "bri" not in calls[0]
 
 
-def test_numeric_microphone_id_is_int_on_macos(monkeypatch):
+def test_numeric_microphone_id_matches_macos_backend_id(monkeypatch):
+    class Microphone:
+        id = 62
+
+    microphone = Microphone()
+    monkeypatch.setattr(sonicrunway.sys, "platform", "darwin")
+    monkeypatch.setattr(sonicrunway.sc, "all_microphones", lambda include_loopback: [microphone])
+    config = sonicrunway.parse_args(["--wled-ip", "192.0.2.10", "--microphone", "62"])
+
+    assert sonicrunway.microphone_for(config) is microphone
+
+
+def test_numeric_microphone_name_falls_back_to_name_search_on_macos(monkeypatch):
+    class Microphone:
+        id = 63
+
     calls = []
 
     def get_microphone(microphone_id, include_loopback):
@@ -85,8 +100,9 @@ def test_numeric_microphone_id_is_int_on_macos(monkeypatch):
         return object()
 
     monkeypatch.setattr(sonicrunway.sys, "platform", "darwin")
+    monkeypatch.setattr(sonicrunway.sc, "all_microphones", lambda include_loopback: [Microphone()])
     monkeypatch.setattr(sonicrunway.sc, "get_microphone", get_microphone)
     config = sonicrunway.parse_args(["--wled-ip", "192.0.2.10", "--microphone", "62"])
     sonicrunway.microphone_for(config)
 
-    assert calls == [(62, False)]
+    assert calls == [("62", False)]

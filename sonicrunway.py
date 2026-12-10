@@ -139,10 +139,12 @@ def set_led_brightness(config: Config, brightness: int) -> None:
 
 def microphone_for(config: Config):
     if config.microphone:
-        microphone_id: str | int = config.microphone
         if sys.platform == "darwin" and config.microphone.isdigit():
-            microphone_id = int(config.microphone)
-        return sc.get_microphone(microphone_id, include_loopback=config.include_loopback)
+            numeric_id = int(config.microphone)
+            for microphone in sc.all_microphones(include_loopback=config.include_loopback):
+                if microphone.id == numeric_id:
+                    return microphone
+        return sc.get_microphone(config.microphone, include_loopback=config.include_loopback)
     return sc.default_microphone()
 
 
