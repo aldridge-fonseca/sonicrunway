@@ -25,7 +25,7 @@ Wire and power the LED strip according to the [WLED documentation](https://kno.w
 
 ## Quick start
 
-Requirements: Python 3.10 or newer. Linux audio capture uses the operating system's PulseAudio/PipeWire audio backend.
+Requirements: Python 3.12 or newer. Linux audio capture uses the operating system's PulseAudio/PipeWire audio backend.
 
 ```bash
 python3 -m venv .venv
