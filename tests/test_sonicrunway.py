@@ -57,3 +57,21 @@ def test_set_led_brightness_posts_wled_payload(monkeypatch):
         {"on": True, "bri": 42, "seg": [{"start": 0, "stop": 300, "col": [[1, 2, 3]]}]},
         1,
     )]
+
+
+def test_zero_brightness_turns_wled_off(monkeypatch):
+    calls = []
+
+    class Response:
+        status_code = 200
+
+    def post(url, json, timeout):
+        calls.append(json)
+        return Response()
+
+    monkeypatch.setattr(sonicrunway.requests, "post", post)
+    config = sonicrunway.parse_args(["--wled-ip", "192.0.2.10"])
+    sonicrunway.set_led_brightness(config, 0)
+
+    assert calls[0]["on"] is False
+    assert calls[0]["bri"] == 1

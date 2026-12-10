@@ -123,8 +123,8 @@ def parse_args(argv: list[str] | None = None) -> Config:
 def set_led_brightness(config: Config, brightness: int) -> None:
     url = f"http://{config.wled_ip}/json/state"
     payload = {
-        "on": True,
-        "bri": brightness,
+        "on": brightness > 0,
+        "bri": max(1, brightness),
         "seg": [{"start": 0, "stop": config.total_leds, "col": [list(config.color)]}],
     }
     try:
