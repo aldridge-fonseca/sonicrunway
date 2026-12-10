@@ -1,5 +1,6 @@
 import argparse
 
+import numpy as np
 import pytest
 
 import sonicrunway
@@ -114,3 +115,28 @@ def test_audio_sampler_weights_pending_chunks_by_size_and_reuses_latest():
 
     assert sampler.read_amplitude() == pytest.approx(2.4 / 11)
     assert sampler.read_amplitude() == pytest.approx(2.4 / 11)
+
+
+def test_audio_sampler_close_waits_for_recorder_shutdown():
+    class Recorder:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def record(self, numframes):
+            import time
+
+            time.sleep(0.005)
+            return np.zeros((8, 1), dtype="float32")
+
+    class Microphone:
+        def recorder(self, samplerate, blocksize):
+            return Recorder()
+
+    sampler = sonicrunway.AudioSampler(Microphone(), 48000, 1024)
+    sampler.start()
+    sampler.close()
+
+    assert not sampler._thread.is_alive()

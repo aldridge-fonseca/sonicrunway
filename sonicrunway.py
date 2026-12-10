@@ -166,6 +166,8 @@ class AudioSampler:
 
     def close(self) -> None:
         self._stop_event.set()
+        if threading.current_thread() is not self._thread:
+            self._thread.join(timeout=2)
 
     def read_amplitude(self) -> float:
         with self._lock:
