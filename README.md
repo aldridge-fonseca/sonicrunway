@@ -57,7 +57,7 @@ Command-line flags override values in `.env`. See `.env.example` for the support
 | `--wled-ip` | required | WLED controller host or IP address |
 | `--total-leds` | 300 | number of LEDs to update |
 | `--color` | `255,0,255` | base RGB color |
-| `--chunk` | 24 | audio frames read per update |
+| `--chunk` | 24 | audio backend block size in frames |
 | `--sample-rate` | 48000 | requested audio sample rate |
 | `--threshold` | 0.0 | float amplitude threshold from 0 to 1 |
 | `--delay` | 0.05 | seconds between updates |

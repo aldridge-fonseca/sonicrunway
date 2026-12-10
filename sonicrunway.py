@@ -74,7 +74,7 @@ def parse_args(argv: list[str] | None = None) -> Config:
     parser.add_argument("--wled-ip", default=os.getenv("WLED_IP", ""), help="WLED controller IP or host (or set WLED_IP)")
     parser.add_argument("--total-leds", type=int, default=int(os.getenv("TOTAL_LEDS", "300")))
     parser.add_argument("--color", type=parse_color, default=parse_color(os.getenv("LED_COLOR", "255,0,255")), help="R,G,B")
-    parser.add_argument("--chunk", type=int, default=int(os.getenv("AUDIO_CHUNK", "24")), help="audio frames read per update")
+    parser.add_argument("--chunk", type=int, default=int(os.getenv("AUDIO_CHUNK", "24")), help="audio backend block size in frames")
     parser.add_argument("--sample-rate", type=int, default=int(os.getenv("AUDIO_SAMPLE_RATE", "48000")))
     parser.add_argument("--decay-rate", type=float, default=float(os.getenv("DECAY_RATE", "0.9")))
     parser.add_argument("--threshold", type=float, default=float(os.getenv("AUDIO_THRESHOLD", "0.0")), help="float amplitude threshold, 0..1")
@@ -148,7 +148,7 @@ def run(config: Config) -> None:
     with mic.recorder(samplerate=config.sample_rate, blocksize=config.chunk) as recorder:
         try:
             while True:
-                data = recorder.record(config.chunk)
+                data = recorder.record(None)
                 amplitude = float(np.abs(data).mean()) if data.size else 0.0
                 target_brightness = brightness_for_amplitude(
                     amplitude,
