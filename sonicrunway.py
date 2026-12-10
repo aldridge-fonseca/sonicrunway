@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import sys
 import time
 from dataclasses import dataclass
 
@@ -81,7 +82,7 @@ def parse_args(argv: list[str] | None = None) -> Config:
     parser.add_argument("--delay", type=float, default=float(os.getenv("UPDATE_DELAY", "0.05")), help="seconds between LED updates")
     parser.add_argument("--min-brightness", type=int, default=int(os.getenv("MIN_BRIGHTNESS", "0")))
     parser.add_argument("--max-brightness", type=int, default=int(os.getenv("MAX_BRIGHTNESS", "255")))
-    parser.add_argument("--microphone", default=os.getenv("MICROPHONE", ""), help="microphone name or backend id substring")
+    parser.add_argument("--microphone", default=os.getenv("MICROPHONE", ""), help="exact backend id, or microphone name substring")
     parser.add_argument("--include-loopback", action="store_true", help="include virtual output-recording devices")
     parser.add_argument("--list-devices", action="store_true", help="list audio inputs and exit")
     parser.add_argument("--debug", action="store_true")
@@ -137,7 +138,10 @@ def set_led_brightness(config: Config, brightness: int) -> None:
 
 def microphone_for(config: Config):
     if config.microphone:
-        return sc.get_microphone(config.microphone, include_loopback=config.include_loopback)
+        microphone_id: str | int = config.microphone
+        if sys.platform == "darwin" and config.microphone.isdigit():
+            microphone_id = int(config.microphone)
+        return sc.get_microphone(microphone_id, include_loopback=config.include_loopback)
     return sc.default_microphone()
 
 
