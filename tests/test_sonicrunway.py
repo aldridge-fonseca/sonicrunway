@@ -108,9 +108,9 @@ def test_numeric_microphone_name_falls_back_to_name_search_on_macos(monkeypatch)
     assert calls == [("62", False)]
 
 
-def test_audio_sampler_averages_pending_chunks_and_reuses_latest():
+def test_audio_sampler_weights_pending_chunks_by_size_and_reuses_latest():
     sampler = sonicrunway.AudioSampler(object(), 48000, 1024)
-    sampler._pending.extend([0.2, 0.4])
+    sampler._pending.extend([(2.0, 10), (0.4, 1)])
 
-    assert sampler.read_amplitude() == pytest.approx(0.3)
-    assert sampler.read_amplitude() == pytest.approx(0.3)
+    assert sampler.read_amplitude() == pytest.approx(2.4 / 11)
+    assert sampler.read_amplitude() == pytest.approx(2.4 / 11)

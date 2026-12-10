@@ -154,7 +154,7 @@ class AudioSampler:
         self._microphone = microphone
         self._sample_rate = sample_rate
         self._blocksize = blocksize
-        self._pending: list[float] = []
+        self._pending: list[tuple[float, int]] = []
         self._last_amplitude = 0.0
         self._error: Exception | None = None
         self._lock = threading.Lock()
@@ -172,7 +172,9 @@ class AudioSampler:
             if self._error is not None:
                 raise RuntimeError("audio capture failed") from self._error
             if self._pending:
-                self._last_amplitude = sum(self._pending) / len(self._pending)
+                total = sum(abs_sum for abs_sum, _ in self._pending)
+                count = sum(count for _, count in self._pending)
+                self._last_amplitude = total / count
                 self._pending.clear()
             return self._last_amplitude
 
@@ -181,9 +183,10 @@ class AudioSampler:
             with self._microphone.recorder(samplerate=self._sample_rate, blocksize=self._blocksize) as recorder:
                 while not self._stop_event.is_set():
                     data = recorder.record(None)
-                    amplitude = float(np.abs(data).mean()) if data.size else 0.0
-                    with self._lock:
-                        self._pending.append(amplitude)
+                    if data.size:
+                        sample = (float(np.abs(data).sum()), int(data.size))
+                        with self._lock:
+                            self._pending.append(sample)
         except Exception as exc:
             with self._lock:
                 self._error = exc
