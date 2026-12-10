@@ -1,97 +1,182 @@
-# This Python script adjusts the brightness of a WLED LED strip in real time based on audio input. It uses a microphone (physical or virtual) to capture audio, analyzes its amplitude, and maps it to brightness levels for the LED strip.
+"""Audio-reactive brightness control for a WLED LED strip."""
 
-# Key Features:
+from __future__ import annotations
 
-# Dynamically adjusts brightness based on audio amplitude.
-# Includes a decay mechanism to smoothly reduce brightness when audio quiets down.
-# Allows user configuration for microphone selection, update delay, decay rate, and LED color.
-# Parameters:
+import argparse
+import os
+import time
+from dataclasses import dataclass
 
-# WLED_IP: IP address of the WLED controller.
-# TOTAL_LEDS: Total number of LEDs in the strip.
-# DEFAULT_COLOR: Base color of the LED strip (RGB format).
-# CHUNK: Number of audio samples per frame (smaller values improve responsiveness).
-# RATE: Sampling rate for audio input, dynamically adjusted to match the selected microphone.
-# DECAY_RATE: Speed at which brightness decreases when audio amplitude drops.
-# MIN_BRIGHTNESS and MAX_BRIGHTNESS: Define the range of LED brightness.
-
-
-import pyaudio
 import numpy as np
 import requests
-import time
+import soundcard as sc
+from dotenv import load_dotenv
 
-########################################################
-WLED_IP = "10.0.0.192"
-TOTAL_LEDS = 300
-DEFAULT_COLOR = [255, 0, 255]
-CHUNK = 24
-DECAY_RATE = 0.9
-MIN_BRIGHTNESS = 0
-MAX_BRIGHTNESS = 255
-DEBUG = False
-########################################################
+load_dotenv()
 
 
-def list_input_devices():
-    p = pyaudio.PyAudio()
+@dataclass(frozen=True)
+class Config:
+    wled_ip: str
+    total_leds: int
+    color: tuple[int, int, int]
+    chunk: int
+    sample_rate: int
+    decay_rate: float
+    threshold: float
+    delay: float
+    min_brightness: int
+    max_brightness: int
+    microphone: str | None
+    include_loopback: bool
+    list_devices: bool
+    debug: bool
+
+
+def parse_color(value: str) -> tuple[int, int, int]:
+    try:
+        parts = tuple(int(part.strip()) for part in value.split(","))
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("color must be R,G,B") from exc
+    if len(parts) != 3 or any(part < 0 or part > 255 for part in parts):
+        raise argparse.ArgumentTypeError("color must be three integers from 0 to 255")
+    return (parts[0], parts[1], parts[2])
+
+
+def brightness_for_amplitude(
+    amplitude: float,
+    threshold: float,
+    min_brightness: int,
+    max_brightness: int,
+) -> int:
+    if amplitude < threshold:
+        return 0
+    return int(np.interp(amplitude, [threshold, 1.0], [min_brightness, max_brightness]))
+
+
+def apply_decay(current: int, target: int, decay_rate: float) -> int:
+    if target >= current:
+        return target
+    return max(target, int(current * decay_rate))
+
+
+def list_input_devices(include_loopback: bool) -> None:
     print("Available audio input devices:")
-    for i in range(p.get_device_count()):
-        dev = p.get_device_info_by_index(i)
-        print(f"{i}: {dev['name']}")
-    p.terminate()
+    devices = sc.all_microphones(include_loopback=include_loopback)
+    if not devices:
+        print("  (none found)")
+    for device in devices:
+        print(f"  {device.name}  [id: {device.id}]")
 
-def set_led_brightness(brightness):
-    url = f"http://{WLED_IP}/json/state"
+
+def parse_args(argv: list[str] | None = None) -> Config:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--wled-ip", default=os.getenv("WLED_IP", ""), help="WLED controller IP or host (or set WLED_IP)")
+    parser.add_argument("--total-leds", type=int, default=int(os.getenv("TOTAL_LEDS", "300")))
+    parser.add_argument("--color", type=parse_color, default=parse_color(os.getenv("LED_COLOR", "255,0,255")), help="R,G,B")
+    parser.add_argument("--chunk", type=int, default=int(os.getenv("AUDIO_CHUNK", "24")), help="audio frames read per update")
+    parser.add_argument("--sample-rate", type=int, default=int(os.getenv("AUDIO_SAMPLE_RATE", "48000")))
+    parser.add_argument("--decay-rate", type=float, default=float(os.getenv("DECAY_RATE", "0.9")))
+    parser.add_argument("--threshold", type=float, default=float(os.getenv("AUDIO_THRESHOLD", "0.0")), help="float amplitude threshold, 0..1")
+    parser.add_argument("--delay", type=float, default=float(os.getenv("UPDATE_DELAY", "0.05")), help="seconds between LED updates")
+    parser.add_argument("--min-brightness", type=int, default=int(os.getenv("MIN_BRIGHTNESS", "0")))
+    parser.add_argument("--max-brightness", type=int, default=int(os.getenv("MAX_BRIGHTNESS", "255")))
+    parser.add_argument("--microphone", default=os.getenv("MICROPHONE", ""), help="microphone name or backend id substring")
+    parser.add_argument("--include-loopback", action="store_true", help="include virtual output-recording devices")
+    parser.add_argument("--list-devices", action="store_true", help="list audio inputs and exit")
+    parser.add_argument("--debug", action="store_true")
+    args = parser.parse_args(argv)
+    config = Config(
+        wled_ip=args.wled_ip,
+        total_leds=args.total_leds,
+        color=args.color,
+        chunk=args.chunk,
+        sample_rate=args.sample_rate,
+        decay_rate=args.decay_rate,
+        threshold=args.threshold,
+        delay=args.delay,
+        min_brightness=args.min_brightness,
+        max_brightness=args.max_brightness,
+        microphone=args.microphone or None,
+        include_loopback=args.include_loopback,
+        list_devices=args.list_devices,
+        debug=args.debug,
+    )
+
+    if config.list_devices:
+        return config
+    if not config.wled_ip:
+        parser.error("--wled-ip or WLED_IP is required")
+    if config.total_leds < 1:
+        parser.error("--total-leds must be positive")
+    if config.chunk < 1:
+        parser.error("--chunk must be positive")
+    if not 0 <= config.min_brightness <= config.max_brightness <= 255:
+        parser.error("brightness values must satisfy 0 <= min <= max <= 255")
+    if not 0 <= config.decay_rate <= 1:
+        parser.error("--decay-rate must be between 0 and 1")
+    if config.delay < 0:
+        parser.error("--delay must be non-negative")
+    return config
+
+
+def set_led_brightness(config: Config, brightness: int) -> None:
+    url = f"http://{config.wled_ip}/json/state"
     payload = {
         "on": True,
         "bri": brightness,
-        "seg": [{"start": 0, "stop": TOTAL_LEDS, "col": [DEFAULT_COLOR]}]
+        "seg": [{"start": 0, "stop": config.total_leds, "col": [list(config.color)]}],
     }
     try:
-        response = requests.post(url, json=payload)
-        if response.status_code == 200 and DEBUG:
+        response = requests.post(url, json=payload, timeout=1)
+        if response.status_code == 200 and config.debug:
             print(f"Set brightness to {brightness}")
-    except Exception as e:
-        print(f"Error setting brightness: {e}")
+    except requests.RequestException as exc:
+        print(f"Error setting brightness: {exc}")
 
-def main():
-    list_input_devices()
-    mic_index = int(input("Enter the index of the microphone to use: "))
-    delay = float(input("Enter delay between LED updates in seconds (e.g., 0.05): "))
 
-    p = pyaudio.PyAudio()
-    device_info = p.get_device_info_by_index(mic_index)
-    RATE = int(device_info["defaultSampleRate"])
+def microphone_for(config: Config):
+    if config.microphone:
+        return sc.get_microphone(config.microphone, include_loopback=config.include_loopback)
+    return sc.default_microphone()
 
-    stream = p.open(format=pyaudio.paInt16,
-                    channels=1,
-                    rate=RATE,
-                    input=True,
-                    frames_per_buffer=CHUNK,
-                    input_device_index=mic_index)
 
+def run(config: Config) -> None:
+    mic = microphone_for(config)
     current_brightness = 0
-    threshold = 0
 
-    try:
-        while True:
-            data = np.frombuffer(stream.read(CHUNK, exception_on_overflow=False), dtype=np.int16)
-            amplitude = np.abs(data).mean()
-            target_brightness = int(np.interp(amplitude, [threshold, 32767], [MIN_BRIGHTNESS, MAX_BRIGHTNESS]))
-            if amplitude < threshold:
-                target_brightness = 0
-            current_brightness = max(0, max(current_brightness - int(DECAY_RATE * MAX_BRIGHTNESS), target_brightness))
-            set_led_brightness(current_brightness)
-            if DEBUG:
-                print(f"Amplitude: {amplitude}, Brightness: {current_brightness}")
-            time.sleep(delay)
-    except KeyboardInterrupt:
-        print("\nExiting...")
-    finally:
-        stream.stop_stream()
-        stream.close()
-        p.terminate()
+    with mic.recorder(samplerate=config.sample_rate, blocksize=config.chunk) as recorder:
+        try:
+            while True:
+                data = recorder.record(config.chunk)
+                amplitude = float(np.abs(data).mean()) if data.size else 0.0
+                target_brightness = brightness_for_amplitude(
+                    amplitude,
+                    config.threshold,
+                    config.min_brightness,
+                    config.max_brightness,
+                )
+                current_brightness = apply_decay(
+                    current_brightness,
+                    target_brightness,
+                    config.decay_rate,
+                )
+                set_led_brightness(config, current_brightness)
+                if config.debug:
+                    print(f"Amplitude: {amplitude:.4f}, Brightness: {current_brightness}")
+                time.sleep(config.delay)
+        except KeyboardInterrupt:
+            print("\nExiting...")
+
+
+def main(argv: list[str] | None = None) -> int:
+    config = parse_args(argv)
+    if config.list_devices:
+        list_input_devices(config.include_loopback)
+        return 0
+    run(config)
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

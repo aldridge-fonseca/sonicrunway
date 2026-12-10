@@ -1,0 +1,59 @@
+import argparse
+
+import pytest
+
+import sonicrunway
+
+
+def test_parse_color_valid():
+    assert sonicrunway.parse_color("255, 0, 128") == (255, 0, 128)
+
+
+@pytest.mark.parametrize("value", ["", "1,2", "256,0,0", "red,0,0"])
+def test_parse_color_invalid(value):
+    with pytest.raises(argparse.ArgumentTypeError):
+        sonicrunway.parse_color(value)
+
+
+def test_brightness_for_amplitude():
+    assert sonicrunway.brightness_for_amplitude(0.0, 0.0, 0, 255) == 0
+    assert sonicrunway.brightness_for_amplitude(0.5, 0.0, 0, 255) == 127
+    assert sonicrunway.brightness_for_amplitude(0.1, 0.2, 0, 255) == 0
+
+
+def test_apply_decay_preserves_target():
+    assert sonicrunway.apply_decay(255, 100, 0.9) == 229
+    assert sonicrunway.apply_decay(100, 150, 0.9) == 150
+    assert sonicrunway.apply_decay(10, 0, 0.1) == 1
+
+
+def test_parse_args_requires_wled_ip():
+    with pytest.raises(SystemExit):
+        sonicrunway.parse_args([])
+
+
+def test_parse_args_accepts_cli_config():
+    config = sonicrunway.parse_args(["--wled-ip", "192.0.2.10", "--color", "1,2,3"])
+    assert config.wled_ip == "192.0.2.10"
+    assert config.color == (1, 2, 3)
+
+
+def test_set_led_brightness_posts_wled_payload(monkeypatch):
+    calls = []
+
+    class Response:
+        status_code = 200
+
+    def post(url, json, timeout):
+        calls.append((url, json, timeout))
+        return Response()
+
+    monkeypatch.setattr(sonicrunway.requests, "post", post)
+    config = sonicrunway.parse_args(["--wled-ip", "192.0.2.10", "--color", "1,2,3"])
+    sonicrunway.set_led_brightness(config, 42)
+
+    assert calls == [(
+        "http://192.0.2.10/json/state",
+        {"on": True, "bri": 42, "seg": [{"start": 0, "stop": 300, "col": [[1, 2, 3]]}]},
+        1,
+    )]

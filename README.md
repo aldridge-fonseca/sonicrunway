@@ -1,80 +1,122 @@
 # SonicRunway
-CS268 - Sonic Runway Project
-## **Overview**
 
-This project recreates the iconic Sonic Runway installation on a scalable, wireless model using addressable LED strips and Wi-Fi-enabled microcontrollers. The system dynamically converts audio input into vibrant, synchronized light patterns, offering an immersive experience of sound transformed into light.
+A small audio-reactive lighting controller inspired by the Sonic Runway installation. It reads live audio, converts amplitude into brightness, and updates an addressable LED strip through a Wi-Fi-connected WLED controller.
 
-This implementation highlights the intersection of **art and technology**, combining real-time audio analysis, wireless communication, and LED control.
+## Project status
 
-## **Features**
+Created for a **CS268 Sonic Runway project** and continued as post-class cleanup work. The repository contains the controller script and documentation only; it does not contain photos, videos, or quantitative measurements from the class demonstration.
 
-- **Real-Time Audio-to-Light Mapping**: Converts live audio input into dynamic LED brightness levels.
-- **Wireless LED Control**: Enables wireless control of addressable LED strips using the WLED library.
-- **Adjustable Parameters**:
-    - LED color.
-    - Brightness decay rate.
-    - Audio sensitivity and thresholds.
-    - Delay between updates for smoother transitions.
+## What it does
 
-## **Hardware**
+- Captures live microphone or loopback audio.
+- Computes mean audio amplitude for each small block of samples.
+- Maps amplitude to LED brightness and applies a configurable decay.
+- Sends brightness and color updates to WLED's JSON HTTP API.
+- Lets the user configure the LED count, color, update delay, threshold, decay, sample rate, and input device.
 
-- **NodeMCU (ESP8266)**: Wi-Fi-enabled microcontroller for LED control.
-- **Addressable LED Strip (WS2812B)**: Fully addressable LEDs for individual light control.
-- **Microphone (or Virtual Audio Input)**: Captures audio input for sound analysis.
-- **Power Supply**: 5V power supply matching LED strip requirements.
+## Hardware
 
-## **Software**
+- NodeMCU/ESP8266 or another controller supported by WLED
+- WS2812B-compatible addressable LED strip
+- 5V power supply sized for the strip
+- Microphone, or virtual/loopback audio input
 
-- **Python**: For real-time audio processing and LED control.
-- **WLED**: Open-source software for wireless LED strip management.
-- **Voicemeeter**: Virtual audio mixer for audio input/output routing.
-- **NumPy**: For efficient numerical computations.
-- **PyAudio**: For audio input stream handling.
+Wire and power the LED strip according to the [WLED documentation](https://kno.wled.ge/). LED strips can draw significant current; do not power a large strip only from the microcontroller's USB connection.
 
-### **Hardware Setup**
+## Quick start
 
-1. Connect the LED strip to the NodeMCU (ESP8266) as per the WLED documentation:
-    - **DIN (Data In)** to NodeMCU's GPIO pin.
-    - **VCC and GND** to a 5V power source.
-2. Flash the WLED firmware onto the NodeMCU using the WLED Installer.
-3. Configure WLED to connect to your Wi-Fi network.
+Requirements: Python 3.10 or newer. Linux audio capture uses the operating system's PulseAudio/PipeWire audio backend.
 
-### **Software Setup**
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+```
 
-1. Clone the repository:
-    `git clone https://github.com/aldridge-fonseca/sonicrunway`
-2. Install the required Python libraries:
-    `pip install pyaudio numpy requests`  
-3. Route your audio input:
-    - For physical microphones, connect via your system's input device settings.
-    - For virtual audio input (e.g., YouTube), use Voicemeeter to route sound to a virtual microphone.
+Edit `.env` and set `WLED_IP` to the address of your WLED controller. Then list available inputs:
 
-## **Implementation Steps**
+```bash
+python sonicrunway.py --list-devices --include-loopback
+```
 
-### **Method 1**
+Run the controller:
 
-1. **Hardware Assembly**: Set up the NodeMCU and LED strip with proper wiring and power supply.
-2. **Firmware Installation**: Flash WLED onto the NodeMCU and configure Wi-Fi settings.
-3. **Code Execution**: Run the Python script, configure parameters, and enjoy the dynamic light show.
+```bash
+python sonicrunway.py --wled-ip <wled-ip> --microphone "<input-name-or-substring>"
+```
 
-### **Method 2**
+If `--microphone` is omitted, the system default input is used. Press `Ctrl+C` to stop.
 
-1. **Install LEDFx**: Refer to the LEDFx Documentation for detailed installation guides.
-2. **Configure Audio Input**: Use Voicemeeter to route system audio or microphone to LEDFx.
-3. **Connect LEDFx to WLED**: Launch LEDFx and go to the settings page.
-4. **Add a new WLED device**: Enter the IP address of NodeMCU running WLED. Save the configuration.
-5. **Select a Visualization**: In LEDFx, choose an audio visualization effect (e.g., spectrum analyzer, wave, or pulse). Adjust parameters for brightness, speed, and intensity as needed.
-6. **Test the Setup**: Play any audio source (e.g., Spotify, YouTube) and enjoy the real-time visual effects on LED strip synchronized to the audio.
+## Configuration
 
+Command-line flags override values in `.env`. See `.env.example` for the supported environment variable names.
 
-## **References**
+| Flag | Default | Meaning |
+|---|---:|---|
+| `--wled-ip` | required | WLED controller host or IP address |
+| `--total-leds` | 300 | number of LEDs to update |
+| `--color` | `255,0,255` | base RGB color |
+| `--chunk` | 24 | audio frames read per update |
+| `--sample-rate` | 48000 | requested audio sample rate |
+| `--threshold` | 0.0 | float amplitude threshold from 0 to 1 |
+| `--delay` | 0.05 | seconds between updates |
+| `--decay-rate` | 0.9 | fraction of current brightness retained while decaying |
+| `--min-brightness` | 0 | minimum mapped brightness |
+| `--max-brightness` | 255 | maximum mapped brightness |
+| `--include-loopback` | off | include virtual output-recording devices |
 
-- Sonic Runway
-- WLED Documentation
-- Voicemeeter
+## How it works
+
+```text
+audio input → amplitude analysis → brightness target → decay smoothing → WLED JSON API → LED strip
+```
+
+The controller is intentionally simple: it maps overall loudness to brightness. It does not perform frequency-bin analysis or beat detection.
+
+## Alternative: LEDFx
+
+For a fuller visualization system, the original project documentation also used [LEDFx](https://github.com/LedFx/LedFx):
+
+1. Install LEDFx.
+2. Route system or microphone audio to LEDFx (for example with Voicemeeter on Windows).
+3. Add the WLED device in LEDFx using the controller's IP address.
+4. Choose a visualization and adjust its brightness, speed, and intensity.
+
+That path does not use `sonicrunway.py`.
+
+## Tests
+
+The automated tests cover configuration parsing, brightness mapping, decay behavior, and the WLED request payload. They do not require LED hardware or an audio device.
+
+```bash
+pip install -r requirements-dev.txt
+pytest -q
+```
+
+## Results and limitations
+
+No quantitative latency, power, brightness, or synchronization measurements are recorded in this repository.
+
+Current limitations:
+
+- Requires physical WLED/LED hardware for an end-to-end run.
+- Maps only overall amplitude to brightness; it is not a spectrum visualizer.
+- Network and WLED update latency are not measured or compensated for.
+- Audio device naming and loopback support depend on the operating system.
+- The automated tests do not exercise real audio capture or real LED hardware.
+
+## References
+
+- [WLED documentation](https://kno.wled.ge/)
 - [LEDFx](https://github.com/LedFx/LedFx)
+- [soundcard](https://github.com/bastibe/SoundCard)
+- [Voicemeeter](https://vb-audio.com/Voicemeeter/)
 
-## **Contributors**
+## License
 
-1. **Aldridge Fonseca**
-2. **Gitika Rath**
+[MIT](LICENSE)
+
+## Contributors
+
+Aldridge Fonseca and Gitika Rath
