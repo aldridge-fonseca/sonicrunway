@@ -125,9 +125,10 @@ def set_led_brightness(config: Config, brightness: int) -> None:
     url = f"http://{config.wled_ip}/json/state"
     payload = {
         "on": brightness > 0,
-        "bri": max(1, brightness),
         "seg": [{"start": 0, "stop": config.total_leds, "col": [list(config.color)]}],
     }
+    if brightness > 0:
+        payload["bri"] = brightness
     try:
         response = requests.post(url, json=payload, timeout=1)
         if response.status_code == 200 and config.debug:

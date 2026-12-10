@@ -74,7 +74,7 @@ def test_zero_brightness_turns_wled_off(monkeypatch):
     sonicrunway.set_led_brightness(config, 0)
 
     assert calls[0]["on"] is False
-    assert calls[0]["bri"] == 1
+    assert "bri" not in calls[0]
 
 
 def test_numeric_microphone_id_is_int_on_macos(monkeypatch):
