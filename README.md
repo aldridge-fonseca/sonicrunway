@@ -113,10 +113,7 @@ Current limitations:
 - [soundcard](https://github.com/bastibe/SoundCard)
 - [Voicemeeter](https://vb-audio.com/Voicemeeter/)
 
-## License
+## **Contributors**
 
-[MIT](LICENSE)
-
-## Contributors
-
-Aldridge Fonseca and Gitika Rath
+1. **Aldridge Fonseca**
+2. **Gitika Rath**
