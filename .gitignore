@@ -1,0 +1,19 @@
+# Local environments and secrets
+.env
+.env.*
+!.env.example
+.venv/
+
+# Python caches and test output
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+.ruff_cache/
+.mypy_cache/
+
+# Packaging/build output
+build/
+dist/
+*.egg-info/
